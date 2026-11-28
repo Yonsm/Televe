@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://yonsm.github.io/Televe/sitemap.xml
