@@ -9,9 +9,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.InputStream;
 import java.io.IOException;
-import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.ArrayList;
@@ -26,7 +24,6 @@ import internal.utils.PrefUtils;
 /** Caches each list until it is explicitly refreshed. */
 public class PlaylistRepository implements AutoCloseable {
     public static final String DEFAULT_URL = "https://yonsm.github.io/IPTV/lists.txt";
-    private static final String LOCAL_URL = "http://192.168.1.1:84/lists.txt";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final File directory;
     private final AtomicInteger requestVersion = new AtomicInteger();
@@ -34,7 +31,6 @@ public class PlaylistRepository implements AutoCloseable {
     private volatile boolean closed;
     private volatile boolean refreshChannels;
     public boolean fromNetwork;
-    private volatile SharedPreferences initialPreferences;
     private final SharedPreferences preferences;
 
     public interface Listener {
@@ -47,9 +43,6 @@ public class PlaylistRepository implements AutoCloseable {
         directory = new File(context.getFilesDir(), "playlists");
         if (!directory.isDirectory()) directory.mkdirs();
         setRootUrl(preferences.getString(PrefUtils.CONFIG_PLAYLIST_URL, DEFAULT_URL));
-        if (!preferences.contains(PrefUtils.CONFIG_PLAYLIST_URL)) {
-            initialPreferences = preferences;
-        }
     }
 
     public Channel getRoot() {
@@ -60,8 +53,7 @@ public class PlaylistRepository implements AutoCloseable {
         return preferences.getBoolean(PrefUtils.CONFIG_PLAYLIST_LOADED, false);
     }
 
-    public synchronized void setRootUrl(String url) {
-        initialPreferences = null;
+    public void setRootUrl(String url) {
         Channel channel = Channel.fromUrl(url);
         channel.playlist = true;
         root = channel;
@@ -78,12 +70,10 @@ public class PlaylistRepository implements AutoCloseable {
         executor.execute(() -> {
             if (closed || root != requestedRoot || version != requestVersion.get()) return;
             try {
-                List<Channel> channels = providers && playlist == requestedRoot && !sourceRefresh ? initializeSource(playlist, version) : null;
-                fromNetwork = channels != null;
-                if (closed || root != requestedRoot || version != requestVersion.get()) return;
+                fromNetwork = false;
                 final String url = playlist.url;
                 AtomicFile cache = cacheFile(url, playlist.baseUrl);
-                if (channels == null && !refresh && (providers || !refreshChannels)) channels = readCache(cache, url, providers);
+                List<Channel> channels = !refresh && (providers || !refreshChannels) ? readCache(cache, url, providers) : null;
                 if (channels == null || channels.isEmpty()) {
                     channels = HttpClient.get(url, new PlaylistParser(providers, playlist.baseUrl));
                     if (channels.isEmpty()) throw new IOException("Playlist is empty");
@@ -104,7 +94,6 @@ public class PlaylistRepository implements AutoCloseable {
                 }
                 if (!closed && root == requestedRoot && version == requestVersion.get()) {
                     if (providers && playlist == requestedRoot) preferences.edit().putBoolean(PrefUtils.CONFIG_PLAYLIST_LOADED, true).apply();
-                    rememberInitialSource(playlist);
                     listener.onResult(channels);
                 }
             } catch (Exception error) {
@@ -114,51 +103,11 @@ public class PlaylistRepository implements AutoCloseable {
                         : readCache(cacheFile(playlist.url, playlist.baseUrl), playlist.url, providers);
                 if (cached != null && !cached.isEmpty()) {
                     if (providers && playlist == requestedRoot) preferences.edit().putBoolean(PrefUtils.CONFIG_PLAYLIST_LOADED, true).apply();
-                    rememberInitialSource(playlist);
                     fromNetwork = false;
                     listener.onResult(cached);
                 } else listener.onError(error);
             }
         });
-    }
-
-    private List<Channel> initializeSource(Channel playlist, int version) {
-        SharedPreferences preferences = initialPreferences;
-        if (preferences == null) return null;
-        HttpURLConnection connection = null;
-        try {
-            connection = HttpClient.makeConnection(LOCAL_URL);
-            connection.setConnectTimeout(1500);
-            connection.setReadTimeout(1500);
-            connection.setInstanceFollowRedirects(false);
-            connection.setUseCaches(false);
-            if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
-            List<Channel> channels;
-            try (InputStream stream = connection.getInputStream()) {
-                channels = new PlaylistParser(true).onParse(LOCAL_URL, connection.getContentType(),
-                        HttpClient.parseCharset(connection.getContentType()), stream, false);
-            }
-            if (channels.isEmpty()) return null;
-            synchronized (this) {
-                // A source entered manually while probing always takes precedence.
-                if (closed || root != playlist || version != requestVersion.get()) return null;
-                playlist.id = playlist.title = playlist.url = LOCAL_URL;
-                rememberInitialSource(playlist);
-                writeCache(cacheFile(LOCAL_URL, null), LOCAL_URL, channels);
-                return channels;
-            }
-        } catch (Exception error) {
-            Log.d("PlaylistRepository", "Local source unavailable; using default", error);
-        } finally {
-            if (connection != null) connection.disconnect();
-        }
-        return null;
-    }
-
-    private synchronized void rememberInitialSource(Channel playlist) {
-        if (initialPreferences == null || playlist != root) return;
-        initialPreferences.edit().putString(PrefUtils.CONFIG_PLAYLIST_URL, playlist.url).apply();
-        initialPreferences = null;
     }
 
     private AtomicFile cacheFile(String url, String baseUrl) {
