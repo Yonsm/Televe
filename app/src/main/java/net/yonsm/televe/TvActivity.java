@@ -79,6 +79,7 @@ public class TvActivity extends ComponentActivity {
     private float mAspectRatio = 16 / 9f;
     private boolean mLoadingPlaylist;
     private Channel mChannel;
+    private Channel mPreviousChannel;
     private String mRestoredChannelUrl;
     private String mPlaybackUrl;
     private boolean mOpenedExternally;
@@ -419,8 +420,10 @@ public class TvActivity extends ComponentActivity {
         else if (keyCode >= KeyEvent.KEYCODE_NUMPAD_0 && keyCode <= KeyEvent.KEYCODE_NUMPAD_9)
             digit = keyCode - KeyEvent.KEYCODE_NUMPAD_0;
         if (mResumed && digit >= 0) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
-                appendChannelNumber(digit);
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (digit == 0 && mChannelNumber.isEmpty() && channelIndexByNumber(0) < 0) playPreviousChannel();
+                else appendChannelNumber(digit);
+            }
             return true;
         }
         boolean confirm = keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
@@ -463,13 +466,16 @@ public class TvActivity extends ComponentActivity {
         previewChannelNumber();
     }
 
-    private int pendingChannelIndex() {
-        if (mChannelNumber.isEmpty() || mChannelNumber.length() > 3) return -1;
-        int number = Integer.parseInt(mChannelNumber);
+    private int channelIndexByNumber(int number) {
         for (int i = 0; i < mChannelList.size(); i++) {
             if (mChannelList.get(i).number == number) return i;
         }
         return -1;
+    }
+
+    private int pendingChannelIndex() {
+        if (mChannelNumber.isEmpty() || mChannelNumber.length() > 3) return -1;
+        return channelIndexByNumber(Integer.parseInt(mChannelNumber));
     }
 
     private void previewChannelNumber() {
@@ -527,6 +533,10 @@ public class TvActivity extends ComponentActivity {
             case KeyEvent.KEYCODE_CHANNEL_DOWN:
                 if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
                     playNextItem(event.getKeyCode() == KeyEvent.KEYCODE_CHANNEL_UP);
+                return true;
+            case KeyEvent.KEYCODE_LAST_CHANNEL:
+                if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+                    playPreviousChannel();
                 return true;
             default:
                 return false;
@@ -755,6 +765,7 @@ public class TvActivity extends ComponentActivity {
 
         resetPlaybackFailures();
         mOpenedExternally = false;
+        if (mChannel != null && !Channel.equals(mChannel, channel)) mPreviousChannel = mChannel;
         mChannel = channel;
         mChannelList.setCurrentItem(index);
         playChannel(mChannel);
@@ -783,6 +794,23 @@ public class TvActivity extends ComponentActivity {
 
         if (next >= 0 && next < count)
             playChannel(next);
+        return true;
+    }
+
+    private boolean playPreviousChannel() {
+        if (mLoadingPlaylist && mProviderChanged || mPreviousChannel == null) return false;
+        cancelChannelNumber();
+        int target = -1;
+        for (int i = 0; i < mChannelList.size(); i++) {
+            Channel item = mChannelList.get(i);
+            if (Channel.equals(item, mPreviousChannel)) {
+                target = i;
+                break;
+            }
+            if (target < 0 && Channel.equals(item.url, mPreviousChannel.url)) target = i;
+        }
+        if (target < 0) return false;
+        playChannel(target);
         return true;
     }
 
@@ -895,6 +923,7 @@ public class TvActivity extends ComponentActivity {
             mChannelList.setCurrentItem(ChannelList.INVALID_POSITION);
             setPlaylistLoading(false);
             if (mProviderChanged && !list.isEmpty()) {
+                mPreviousChannel = null;
                 mChannel = null;
                 mProviderChanged = false;
             }
@@ -1088,6 +1117,7 @@ public class TvActivity extends ComponentActivity {
         resetPlaybackFailures();
         mAudioOnly = false;
         mRadioIcon.setVisibility(View.GONE);
+        mPreviousChannel = null;
         mChannel = null;
         mPlaybackUrl = null;
         mPlayerView.removeCallbacks(mReplayAction);
