@@ -7,7 +7,9 @@ import java.net.URI;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -37,7 +39,7 @@ public class PlaylistParser implements HttpClient.Parser<List<Channel>> {
     }
 
     public List<Channel> onParse(String mimeType, String charset, InputStream stream, boolean fromCache) throws Exception {
-        return parse(stream, charset);
+        return finalizeChannels(parse(stream, charset));
     }
 
     private List<Channel> parse(InputStream stream, String charset) throws Exception {
@@ -131,14 +133,52 @@ public class PlaylistParser implements HttpClient.Parser<List<Channel>> {
                 }
             }
         }
+        return result;
+    }
+
+    private List<Channel> finalizeChannels(List<Channel> channels) {
+        if (!providers) channels = mergeStreams(channels);
+        assignNumbers(channels);
+        return channels;
+    }
+
+    private static List<Channel> mergeStreams(List<Channel> raw) {
+        LinkedHashMap<String, Channel> merged = new LinkedHashMap<>(raw.size());
+        for (Channel channel : raw) {
+            String key = Channel.isEmpty(channel.title) ? channel.url
+                    : channel.group + '\0' + channel.title.toLowerCase(Locale.ROOT);
+            Channel existing = merged.get(key);
+            if (existing == null) {
+                merged.put(key, channel);
+            } else {
+                if (channel.streams.isEmpty()) {
+                    existing.addStream(channel.url, channel.userAgent, channel.referer);
+                } else {
+                    for (Channel.Stream stream : channel.streams) {
+                        existing.addStream(stream.url, stream.userAgent, stream.referer);
+                    }
+                }
+                if (existing.order == Channel.NO_ORDER && channel.order != Channel.NO_ORDER)
+                    existing.order = channel.order;
+            }
+        }
+        return new ArrayList<>(merged.values());
+    }
+
+    private static void assignNumbers(List<Channel> channels) {
         long previousNumber = 0;
-        for (Channel channel : result) {
+        for (Channel channel : channels) {
             boolean explicitNumber = channel.order >= 0 && channel.order <= 999
                     && channel.order >= previousNumber;
             channel.number = explicitNumber ? channel.order : previousNumber + 1;
             previousNumber = channel.number;
         }
-        return result;
+    }
+
+    private static String resolveUrl(String target, URI base, String document, String baseUrl, boolean template) {
+        if (template && !target.contains("://") && !target.startsWith("//"))
+            target = baseUrl.replace("{}", target);
+        return target.startsWith("?") ? document + target : base.resolve(target).toString();
     }
 
     @Override
@@ -161,14 +201,13 @@ public class PlaylistParser implements HttpClient.Parser<List<Channel>> {
                         document = base.toString().split("[?#]", 2)[0];
                     }
                 }
-                if (template && !channel.url.contains("://") && !channel.url.startsWith("//"))
-                    channel.url = baseUrl.replace("{}", channel.url);
-                channel.url = channel.url.startsWith("?") ? document + channel.url : base.resolve(channel.url).toString();
+                channel.url = resolveUrl(channel.url, base, document, baseUrl, template);
                 if (!providers) channel.baseUrl = "";
             } catch (IllegalArgumentException invalid) {
                 channels.remove(i);
             }
         }
+        channels = finalizeChannels(channels);
         classifySources(url, channels, providers);
         return channels;
     }

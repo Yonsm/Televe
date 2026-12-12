@@ -3,6 +3,7 @@ package internal.playlist;
 import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -21,11 +22,24 @@ public class Channel implements Parcelable {
     public String baseUrl = "";
     public int order = NO_ORDER;
     public long number = -1;
+    public static class Stream {
+        public final String url;
+        public final String userAgent;
+        public final String referer;
+
+        public Stream(String url, String userAgent, String referer) {
+            this.url = url != null ? url : "";
+            this.userAgent = userAgent != null ? userAgent : "";
+            this.referer = referer != null ? referer : "";
+        }
+    }
+
     public boolean playlist;
     public boolean playlistSource;
     public String group = "";
     public String userAgent = "";
     public String referer = "";
+    public final ArrayList<Stream> streams = new ArrayList<>();
 
     public Channel() {}
 
@@ -40,6 +54,12 @@ public class Channel implements Parcelable {
         group = in.readUTF();
         userAgent = in.readUTF();
         referer = in.readUTF();
+        int count = in.readInt();
+        if (count > 0 && count <= 100) {
+            for (int i = 0; i < count; i++) {
+                streams.add(new Stream(in.readUTF(), in.readUTF(), in.readUTF()));
+            }
+        }
     }
 
     public static Channel fromUrl(String url) {
@@ -60,6 +80,69 @@ public class Channel implements Parcelable {
         writeUTF(group, out);
         writeUTF(userAgent, out);
         writeUTF(referer, out);
+        out.writeInt(streams.size());
+        for (Stream stream : streams) {
+            writeUTF(stream.url, out);
+            writeUTF(stream.userAgent, out);
+            writeUTF(stream.referer, out);
+        }
+    }
+
+    public int streamCount() {
+        return Math.max(1, streams.size());
+    }
+
+    public int currentStreamIndex() {
+        for (int i = 0; i < streams.size(); i++) {
+            if (Objects.equals(streams.get(i).url, url)) return i;
+        }
+        return 0;
+    }
+
+    public void addStream(String streamUrl, String streamUserAgent, String streamReferer) {
+        if (isEmpty(streamUrl)) return;
+        if (streams.isEmpty() && !isEmpty(url)) {
+            streams.add(new Stream(url, userAgent, referer));
+        }
+        for (Stream existing : streams) {
+            if (Objects.equals(existing.url, streamUrl)) return;
+        }
+        streams.add(new Stream(streamUrl, streamUserAgent, streamReferer));
+    }
+
+    public boolean selectStream(int index) {
+        if (index < 0 || index >= streams.size()) return false;
+        Stream stream = streams.get(index);
+        url = stream.url;
+        userAgent = stream.userAgent;
+        referer = stream.referer;
+        return true;
+    }
+
+    public boolean nextStream() {
+        if (streams.size() <= 1) return false;
+        return selectStream((currentStreamIndex() + 1) % streams.size());
+    }
+
+    public boolean selectStreamByUrl(String target) {
+        if (isEmpty(target)) return false;
+        for (int i = 0; i < streams.size(); i++) {
+            if (Objects.equals(streams.get(i).url, target)) return selectStream(i);
+        }
+        return false;
+    }
+
+    public String primaryUrl() {
+        return streams.isEmpty() ? url : streams.get(0).url;
+    }
+
+    public boolean hasUrl(String target) {
+        if (isEmpty(target)) return false;
+        if (Objects.equals(url, target)) return true;
+        for (Stream stream : streams) {
+            if (Objects.equals(stream.url, target)) return true;
+        }
+        return false;
     }
 
     public Map<String, String> headers() {
@@ -105,7 +188,7 @@ public class Channel implements Parcelable {
         return equals(other) && order == other.order && number == other.number && Objects.equals(title, other.title)
                 && playlistSource == other.playlistSource && Objects.equals(group, other.group)
                 && Objects.equals(userAgent, other.userAgent) && Objects.equals(referer, other.referer)
-                && Objects.equals(baseUrl, other.baseUrl);
+                && streams.size() == other.streams.size() && Objects.equals(baseUrl, other.baseUrl);
     }
 
     private static void writeUTF(String value, DataOutput out) throws IOException {
@@ -124,6 +207,10 @@ public class Channel implements Parcelable {
         userAgent = Objects.toString(in.readString(), "");
         referer = Objects.toString(in.readString(), "");
         baseUrl = Objects.toString(in.readString(), "");
+        int count = in.readInt();
+        for (int i = 0; i < count; i++) {
+            streams.add(new Stream(in.readString(), in.readString(), in.readString()));
+        }
     }
 
     @Override
@@ -142,6 +229,12 @@ public class Channel implements Parcelable {
         out.writeString(userAgent);
         out.writeString(referer);
         out.writeString(baseUrl);
+        out.writeInt(streams.size());
+        for (Stream stream : streams) {
+            out.writeString(stream.url);
+            out.writeString(stream.userAgent);
+            out.writeString(stream.referer);
+        }
     }
 
     public static final Creator<Channel> CREATOR = new Creator<Channel>() {

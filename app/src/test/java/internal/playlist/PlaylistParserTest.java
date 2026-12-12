@@ -95,6 +95,41 @@ public class PlaylistParserTest {
     }
 
     @Test
+    public void duplicateChannelTitlesMergeIntoMultipleStreams() throws Exception {
+        String text = "1-CCTV1,http://example.com/a.m3u8\n"
+                + "CCTV1,http://example.com/b.m3u8|User-Agent=Backup\n"
+                + "CCTV2,http://example.com/c.m3u8\n";
+        List<Channel> channels = parse(text, false);
+        assertEquals(2, channels.size());
+        assertEquals(2, channels.get(0).streamCount());
+        assertEquals("http://example.com/a.m3u8", channels.get(0).url);
+        assertTrue(channels.get(0).nextStream());
+        assertEquals("http://example.com/b.m3u8", channels.get(0).url);
+        assertEquals("Backup", channels.get(0).userAgent);
+        assertEquals(2, channels.get(1).number);
+
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        channels.get(0).writeTo(new DataOutputStream(bytes));
+        Channel restored = new Channel(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())));
+        assertEquals(2, restored.streamCount());
+    }
+
+    @Test
+    public void mergedStreamsResolveAgainstTheirOwnBaseUrl() throws Exception {
+        String text = "#BASE:http://a.example/live/\n"
+                + "CCTV1,1.m3u8\n"
+                + "#BASE:http://b.example/hls/\n"
+                + "CCTV1,2.m3u8\n";
+        List<Channel> channels = new PlaylistParser(false).onParse("http://host.example/list.txt",
+                "text/plain", "UTF-8", new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)), false);
+        assertEquals(1, channels.size());
+        assertEquals(2, channels.get(0).streamCount());
+        assertEquals("http://a.example/live/1.m3u8", channels.get(0).url);
+        assertTrue(channels.get(0).nextStream());
+        assertEquals("http://b.example/hls/2.m3u8", channels.get(0).url);
+    }
+
+    @Test
     public void channelsWithSameNameAndDifferentStreamsRemainDistinct() {
         Channel first = Channel.fromUrl("http://example.com/1");
         Channel second = Channel.fromUrl("http://example.com/2");
