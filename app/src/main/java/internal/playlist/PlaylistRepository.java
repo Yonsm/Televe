@@ -24,6 +24,7 @@ import internal.utils.PrefUtils;
 /** Caches each list until it is explicitly refreshed. */
 public class PlaylistRepository implements AutoCloseable {
     public static final String DEFAULT_URL = "https://yonsm.github.io/IPTV/lists.txt";
+    private static final int CACHE_MAGIC = 0x544C5632;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final File directory;
     private final AtomicInteger requestVersion = new AtomicInteger();
@@ -117,6 +118,7 @@ public class PlaylistRepository implements AutoCloseable {
 
     private List<Channel> readCache(AtomicFile file, String url, boolean providers) {
         try (DataInputStream input = new DataInputStream(file.openRead())) {
+            if (input.readInt() != CACHE_MAGIC) return null;
             if (!url.equals(input.readUTF())) return null;
             int count = input.readInt();
             if (count < 0 || count > 100000) return null;
@@ -141,6 +143,7 @@ public class PlaylistRepository implements AutoCloseable {
         try {
             stream = file.startWrite();
             DataOutputStream output = new DataOutputStream(stream);
+            output.writeInt(CACHE_MAGIC);
             output.writeUTF(url);
             output.writeInt(channels.size());
             for (Channel channel : channels) channel.writeTo(output);
