@@ -1162,6 +1162,7 @@ public class TvActivity extends ComponentActivity {
             getMenuInflater().inflate(R.menu.tv_actions, menu);
             menu.findItem(R.id.channel_info).setEnabled(mChannel != null);
             menu.findItem(R.id.aspect_ratio).setEnabled(mChannel != null);
+            if (mPlayerView.getAudioTracks().size() <= 1) menu.removeItem(R.id.audio_track);
             if (mChannel == null || mChannel.streamCount() <= 1) menu.removeItem(R.id.channel_stream);
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) menu.removeItem(R.id.snapshot);
             else mSnapshotItem = menu.findItem(R.id.snapshot).setEnabled(canSnapshot());
@@ -1169,6 +1170,9 @@ public class TvActivity extends ComponentActivity {
                 if (item.getItemId() == R.id.aspect_ratio) {
                     mChannelPanel.dismiss();
                     showAspectRatio();
+                } else if (item.getItemId() == R.id.audio_track) {
+                    mChannelPanel.dismiss();
+                    showAudioTracks();
                 } else if (item.getItemId() == R.id.channel_stream) {
                     mChannelPanel.dismiss();
                     showChannelStreams();
@@ -1288,6 +1292,42 @@ public class TvActivity extends ComponentActivity {
                 .setOnKeyListener(PanelDialog::closeOnKey).create();
         dialog.show();
         PanelDialog.immersive(dialog.getWindow());
+    }
+
+    private void showAudioTracks() {
+        List<PlayerView.AudioTrack> tracks = mPlayerView.getAudioTracks();
+        if (tracks.size() <= 1) return;
+        String[] labels = new String[tracks.size()];
+        int checked = 0;
+        for (int i = 0; i < tracks.size(); i++) {
+            PlayerView.AudioTrack track = tracks.get(i);
+            if (track.selected) checked = i;
+            labels[i] = formatAudioTrack(track, i + 1);
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.audio_track)
+                .setSingleChoiceItems(labels, checked, (choice, index) -> {
+                    mPlayerView.selectAudioTrack(tracks.get(index));
+                    choice.dismiss();
+                })
+                .setOnKeyListener(PanelDialog::closeOnKey).create();
+        dialog.show();
+        PanelDialog.immersive(dialog.getWindow());
+    }
+
+    private String formatAudioTrack(PlayerView.AudioTrack track, int index) {
+        StringBuilder label = new StringBuilder();
+        if (!Channel.isEmpty(track.format.label)) {
+            label.append(track.format.label);
+        } else if (!Channel.isEmpty(track.format.language) && !"und".equalsIgnoreCase(track.format.language)) {
+            label.append(java.util.Locale.forLanguageTag(track.format.language).getDisplayLanguage());
+        } else {
+            label.append(getString(R.string.audio_track_index, index));
+        }
+        if (track.format.channelCount > 0) {
+            label.append(" · ").append(track.format.channelCount).append("ch");
+        }
+        return label.toString();
     }
 
     private void showChannelStreams() {
