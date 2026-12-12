@@ -70,6 +70,31 @@ public class PlaylistParserTest {
     }
 
     @Test
+    public void customHeadersFromExtVlcOptAndInlinePipeAreParsedAndCached() throws Exception {
+        String text = "#EXTM3U\n"
+                + "#EXTINF:1,One\n"
+                + "#EXTVLCOPT:http-user-agent=VlcAgent/1.0\n"
+                + "#EXTVLCOPT:http-referrer=https://ref.example/\n"
+                + "http://example.com/1.m3u8\n"
+                + "2-Two,http://example.com/2.m3u8|User-Agent=PipeAgent&Referer=https://pipe.example/\n";
+        List<Channel> channels = parse(text, false);
+        assertEquals(2, channels.size());
+        assertEquals("http://example.com/1.m3u8", channels.get(0).url);
+        assertEquals("VlcAgent/1.0", channels.get(0).userAgent);
+        assertEquals("https://ref.example/", channels.get(0).referer);
+        assertEquals("http://example.com/2.m3u8", channels.get(1).url);
+        assertEquals("PipeAgent", channels.get(1).userAgent);
+        assertEquals("https://pipe.example/", channels.get(1).referer);
+
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        channels.get(0).writeTo(new DataOutputStream(bytes));
+        Channel restored = new Channel(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())));
+        assertTrue(channels.get(0).equalsContent(restored));
+        assertEquals("VlcAgent/1.0", restored.userAgent);
+        assertEquals("https://ref.example/", restored.referer);
+    }
+
+    @Test
     public void channelsWithSameNameAndDifferentStreamsRemainDistinct() {
         Channel first = Channel.fromUrl("http://example.com/1");
         Channel second = Channel.fromUrl("http://example.com/2");

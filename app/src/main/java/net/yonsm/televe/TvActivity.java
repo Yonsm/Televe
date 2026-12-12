@@ -739,7 +739,7 @@ public class TvActivity extends ComponentActivity {
             updatePlaybackPresentation();
         }
         mPlaybackUrl = channel.url;
-        mPlayerView.setUri(uri, sourceType);
+        mPlayerView.setUri(uri, sourceType, channel.headers());
     }
 
     private void updatePlaybackPresentation() {

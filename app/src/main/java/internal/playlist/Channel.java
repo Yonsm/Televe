@@ -3,6 +3,8 @@ package internal.playlist;
 import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 
 import android.os.Parcel;
@@ -22,6 +24,8 @@ public class Channel implements Parcelable {
     public boolean playlist;
     public boolean playlistSource;
     public String group = "";
+    public String userAgent = "";
+    public String referer = "";
 
     public Channel() {}
 
@@ -34,6 +38,8 @@ public class Channel implements Parcelable {
         playlist = in.readBoolean();
         playlistSource = in.readBoolean();
         group = in.readUTF();
+        userAgent = in.readUTF();
+        referer = in.readUTF();
     }
 
     public static Channel fromUrl(String url) {
@@ -52,6 +58,16 @@ public class Channel implements Parcelable {
         out.writeBoolean(playlist);
         out.writeBoolean(playlistSource);
         writeUTF(group, out);
+        writeUTF(userAgent, out);
+        writeUTF(referer, out);
+    }
+
+    public Map<String, String> headers() {
+        if (isEmpty(userAgent) && isEmpty(referer)) return null;
+        HashMap<String, String> map = new HashMap<>(2);
+        if (!isEmpty(userAgent)) map.put("User-Agent", userAgent);
+        if (!isEmpty(referer)) map.put("Referer", referer);
+        return map;
     }
 
     public static boolean isEmpty(String value) {
@@ -88,6 +104,7 @@ public class Channel implements Parcelable {
     public boolean equalsContent(Channel other) {
         return equals(other) && order == other.order && number == other.number && Objects.equals(title, other.title)
                 && playlistSource == other.playlistSource && Objects.equals(group, other.group)
+                && Objects.equals(userAgent, other.userAgent) && Objects.equals(referer, other.referer)
                 && Objects.equals(baseUrl, other.baseUrl);
     }
 
@@ -104,6 +121,8 @@ public class Channel implements Parcelable {
         playlist = in.readByte() != 0;
         playlistSource = in.readByte() != 0;
         group = Objects.toString(in.readString(), "");
+        userAgent = Objects.toString(in.readString(), "");
+        referer = Objects.toString(in.readString(), "");
         baseUrl = Objects.toString(in.readString(), "");
     }
 
@@ -120,6 +139,8 @@ public class Channel implements Parcelable {
         out.writeByte(playlist ? (byte) 1 : 0);
         out.writeByte(playlistSource ? (byte) 1 : 0);
         out.writeString(group);
+        out.writeString(userAgent);
+        out.writeString(referer);
         out.writeString(baseUrl);
     }
 

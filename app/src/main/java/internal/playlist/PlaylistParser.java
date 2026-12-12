@@ -46,6 +46,8 @@ public class PlaylistParser implements HttpClient.Parser<List<Channel>> {
         List<Channel> result = new ArrayList<>();
         String baseUrl = defaultBaseUrl;
         String genre = "";
+        String pendingUserAgent = "";
+        String pendingReferer = "";
         String line;
         boolean hasM3uHeader = false;
         Channel pending = null;
@@ -66,6 +68,15 @@ public class PlaylistParser implements HttpClient.Parser<List<Channel>> {
                     } catch (Exception ignored) {
                     }
                 }
+            } else if (line.startsWith("#EXTVLCOPT:")) {
+                String opt = line.substring(11).trim();
+                int eq = opt.indexOf('=');
+                if (eq > 0) {
+                    String key = opt.substring(0, eq).trim();
+                    String value = opt.substring(eq + 1).trim();
+                    if ("http-user-agent".equalsIgnoreCase(key)) pendingUserAgent = value;
+                    else if ("http-referrer".equalsIgnoreCase(key) || "http-referer".equalsIgnoreCase(key)) pendingReferer = value;
+                }
             } else if (line.startsWith("#EXTINF:")) {
                 pending = parseInfo(line.substring(8));
             } else if (!line.startsWith("#")) {
@@ -77,13 +88,18 @@ public class PlaylistParser implements HttpClient.Parser<List<Channel>> {
                     if (pending == null && !hasM3uHeader) continue;
                     Channel channel = pending != null ? pending : new Channel();
                     channel.url = line;
-                    if (Channel.isEmpty(channel.title)) channel.title = line;
+                    channel.userAgent = pendingUserAgent;
+                    channel.referer = pendingReferer;
+                    applyUrlHeaders(channel);
+                    if (Channel.isEmpty(channel.title)) channel.title = channel.url;
                     if (Channel.isEmpty(channel.id)) channel.id = channel.title;
                     channel.playlist = providers;
                     channel.baseUrl = Channel.isEmpty(baseUrl) ? "" : baseUrl;
                     channel.group = genre;
                     result.add(channel);
                     pending = null;
+                    pendingUserAgent = "";
+                    pendingReferer = "";
                 } else {
                     if (comma < 0 || comma == line.length() - 1) continue;
                     Channel channel = new Channel();
@@ -93,6 +109,11 @@ public class PlaylistParser implements HttpClient.Parser<List<Channel>> {
                         genre = channel.title;
                         continue;
                     }
+                    channel.userAgent = pendingUserAgent;
+                    channel.referer = pendingReferer;
+                    applyUrlHeaders(channel);
+                    pendingUserAgent = "";
+                    pendingReferer = "";
                     if (channel.title.isEmpty() || channel.url.isEmpty()) continue;
                     int dash = channel.title.indexOf('-');
                     if (dash > 0) {
@@ -175,6 +196,21 @@ public class PlaylistParser implements HttpClient.Parser<List<Channel>> {
         channel.id = attributes.get("tvg-name");
         if (Channel.isEmpty(channel.id)) channel.id = attributes.get("tvg-id");
         return channel;
+    }
+
+    private static void applyUrlHeaders(Channel channel) {
+        int pipe = channel.url.indexOf('|');
+        if (pipe < 0) return;
+        String params = channel.url.substring(pipe + 1);
+        channel.url = channel.url.substring(0, pipe).trim();
+        for (String pair : params.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            String key = pair.substring(0, eq).trim();
+            String value = pair.substring(eq + 1).trim();
+            if ("user-agent".equalsIgnoreCase(key)) channel.userAgent = value;
+            else if ("referer".equalsIgnoreCase(key) || "referrer".equalsIgnoreCase(key)) channel.referer = value;
+        }
     }
 
     private static int parseOrder(String value) {
