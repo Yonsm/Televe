@@ -52,6 +52,11 @@ public final class ToolMenu {
         if (adapter != null) adapter.focusSelected();
     }
 
+    public static void updateProviders(RecyclerView list, List<Channel> providers, Channel selected) {
+        MenuAdapter adapter = adapter(list);
+        if (adapter != null) adapter.updateProviders(providers, selected);
+    }
+
     /** Expands a group or selects a source; false for menu actions. */
     public static boolean activate(RecyclerView list, View itemView) {
         MenuAdapter adapter = adapter(list);
@@ -232,6 +237,13 @@ public final class ToolMenu {
             View child = list.getLayoutManager().findViewByPosition(position);
             if (child != null && child.getTop() < list.getHeight() && child.getBottom() > 0) return;
             list.scrollToPosition(position);
+        }
+
+        void updateProviders(List<Channel> providers, Channel selected) {
+            this.providers.clear();
+            this.providers.addAll(providers);
+            this.selected = selected;
+            rebuild();
         }
 
         void focusSelected() {

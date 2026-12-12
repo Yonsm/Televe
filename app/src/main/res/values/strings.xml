@@ -49,6 +49,9 @@
     <string name="channel_stream_switched">Switched to line %1$d/%2$d</string>
     <string name="press_again_exit">Back again to exit</string>
     <string name="source">Source</string>
+    <string name="favorites">Favorites</string>
+    <string name="favorite_added">Added to favorites</string>
+    <string name="favorite_removed">Removed from favorites</string>
     <string name="snapshot_saved">Saved snapshot: %1$s</string>
     <string name="snapshot_failed">Snapshot failed: %1$s</string>
     <string name="channel_info_copied">Channel information copied</string>

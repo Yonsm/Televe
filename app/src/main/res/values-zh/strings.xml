@@ -49,6 +49,9 @@
     <string name="channel_stream_switched">已切换至线路 %1$d/%2$d</string>
     <string name="press_again_exit">再按一次退出</string>
     <string name="source">播放来源</string>
+    <string name="favorites">收藏频道</string>
+    <string name="favorite_added">已收藏</string>
+    <string name="favorite_removed">已取消收藏</string>
     <string name="snapshot_saved">已保存截图：%1$s</string>
     <string name="snapshot_failed">截图失败：%1$s</string>
     <string name="channel_info_copied">已复制频道信息</string>

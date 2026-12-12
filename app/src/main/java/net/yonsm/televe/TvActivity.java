@@ -58,6 +58,7 @@ import internal.playlist.Channel;
 import internal.playlist.ChannelComparator;
 import internal.playlist.ChannelList;
 import internal.playlist.ChannelListCallback;
+import internal.playlist.FavoriteStore;
 import internal.playlist.PlaylistRepository;
 import internal.dialog.AboutDialog;
 import internal.dialog.ChannelInfoDialog;
@@ -70,6 +71,7 @@ import io.library.exo.PlayerView;
 
 public class TvActivity extends ComponentActivity {
     private static final String TAG = "TvActivity";
+    private static final String FAVORITES_ID = "televe:favorites";
 
     private static final int REPLAY_DELAY = 1000;
     private static final int PLAYBACK_FAILURE_THRESHOLD = 3;
@@ -117,6 +119,7 @@ public class TvActivity extends ComponentActivity {
     private int mNumberConfirmKey = KeyEvent.KEYCODE_UNKNOWN;
     private LayoutInflater mLayoutInflater;
     private PlaylistRepository mIptvSource;
+    private FavoriteStore mFavorites;
     private final ArrayList<Channel> mProviderList = new ArrayList<>();
 
     @Override
@@ -215,6 +218,7 @@ public class TvActivity extends ComponentActivity {
             if (mResumed && pending != null) showChannelBanner(pending);
         });
         mIptvSource = new PlaylistRepository(this);
+        mFavorites = new FavoriteStore(this);
 
         mBannerContainer = mRootView.findViewById(R.id.banner_container);
         mLoadingView = mRootView.findViewById(R.id.loading);
@@ -832,7 +836,8 @@ public class TvActivity extends ComponentActivity {
     }
 
     private String displayTitle(Channel channel) {
-        return mCurrentFolder == null ? channel.title : Channel.trimPrefix(channel.title, mCurrentFolder.title);
+        return mCurrentFolder == null || isFavoritesProvider(mCurrentFolder)
+                ? channel.title : Channel.trimPrefix(channel.title, mCurrentFolder.title);
     }
 
     private CharSequence channelLabel(String number, String name) {
@@ -921,40 +926,99 @@ public class TvActivity extends ComponentActivity {
         mProviderChanged |= previousFolder != null && changed;
         mRestoredChannelUrl = loadStatusString(PrefUtils.STATE_CHANNEL_URL + ":" + folder.url,
                 previousFolder == null ? mRestoredChannelUrl : null);
-        setPlaylistLoading(true);
         saveStatusString(PrefUtils.STATE_CHANNEL_SERVER, folder.id);
+        if (isFavoritesProvider(folder)) {
+            ++mChannelRequest;
+            applyChannelList(mFavorites.list());
+            return;
+        }
+        setPlaylistLoading(true);
+        requestPlaylist(folder, false, refresh, this::applyChannelList);
+    }
 
-        requestPlaylist(folder, false, refresh, list -> {
-            mChannelList.replaceAll(list);
-            mChannelList.setCurrentItem(ChannelList.INVALID_POSITION);
-            setPlaylistLoading(false);
-            if (mProviderChanged && !list.isEmpty()) {
-                mPreviousChannel = null;
-                mChannel = null;
-                mProviderChanged = false;
-            }
-            if (!list.isEmpty()) {
-                if (mChannel == null || !mOpenedExternally && fixCurrentIndexIfNecessary() < 0) {
-                    int restore = 0;
-                    for (int i = 0; i < mChannelList.size(); i++) {
-                        if (mChannelList.get(i).hasUrl(mRestoredChannelUrl)) {
-                            mChannelList.get(i).selectStreamByUrl(mRestoredChannelUrl);
-                            restore = i;
-                            break;
-                        }
+    private void applyChannelList(List<Channel> list) {
+        mChannelList.replaceAll(list);
+        mChannelList.setCurrentItem(ChannelList.INVALID_POSITION);
+        setPlaylistLoading(false);
+        if (mProviderChanged && !list.isEmpty()) {
+            mPreviousChannel = null;
+            mChannel = null;
+            mProviderChanged = false;
+        }
+        if (!list.isEmpty()) {
+            if (mChannel == null || !mOpenedExternally && fixCurrentIndexIfNecessary() < 0) {
+                int restore = 0;
+                for (int i = 0; i < mChannelList.size(); i++) {
+                    if (mChannelList.get(i).hasUrl(mRestoredChannelUrl)) {
+                        mChannelList.get(i).selectStreamByUrl(mRestoredChannelUrl);
+                        restore = i;
+                        break;
                     }
-                    playChannel(restore);
                 }
-                mRestoredChannelUrl = null;
-                if (mResumed && mChannel != null && !Channel.equals(mPlaybackUrl, mChannel.url))
-                    playChannel(mChannel);
+                playChannel(restore);
             }
-            mChannelMenu.post(() -> {
-                if (!mChannelPanel.isShowing() || mPanelMode == 0) return;
-                positionCurrentChannel(fixCurrentIndexIfNecessary());
-                if (mRevealCurrentChannel || mSourceMenu == null || !mSourceMenu.hasFocus()) focusVisibleChannel();
-            });
+            mRestoredChannelUrl = null;
+            if (mResumed && mChannel != null && !Channel.equals(mPlaybackUrl, mChannel.url))
+                playChannel(mChannel);
+        }
+        mChannelMenu.post(() -> {
+            if (!mChannelPanel.isShowing() || mPanelMode == 0) return;
+            positionCurrentChannel(fixCurrentIndexIfNecessary());
+            if (mRevealCurrentChannel || mSourceMenu == null || !mSourceMenu.hasFocus()) focusVisibleChannel();
         });
+    }
+
+    private Channel createFavoritesProvider() {
+        Channel folder = new Channel();
+        folder.id = FAVORITES_ID;
+        folder.url = FAVORITES_ID;
+        folder.title = getString(R.string.favorites);
+        folder.playlist = true;
+        folder.playlistSource = true;
+        return folder;
+    }
+
+    private boolean isFavoritesProvider(Channel folder) {
+        return folder != null && FAVORITES_ID.equals(folder.id);
+    }
+
+    private void syncFavoritesProvider() {
+        boolean hasEntry = !mProviderList.isEmpty() && isFavoritesProvider(mProviderList.get(0));
+        boolean needEntry = !mFavorites.isEmpty();
+        if (needEntry && !hasEntry) mProviderList.add(0, createFavoritesProvider());
+        else if (!needEntry && hasEntry) mProviderList.remove(0);
+        else return;
+        if (mSourceMenu != null && mChannelPanel.isShowing())
+            ToolMenu.updateProviders(mSourceMenu, mProviderList, mCurrentFolder);
+    }
+
+    private void toggleFavorite(int position, Channel channel) {
+        if (channel == null) return;
+        boolean added = mFavorites.toggle(channel);
+        showToast(getString(added ? R.string.favorite_added : R.string.favorite_removed));
+        if (isFavoritesProvider(mCurrentFolder) && !added) {
+            if (mFavorites.isEmpty()) {
+                syncFavoritesProvider();
+                if (!mProviderList.isEmpty()) {
+                    setChannelProvider(0, false);
+                    if (mSourceMenu != null && mChannelPanel.isShowing())
+                        ToolMenu.updateProviders(mSourceMenu, mProviderList, mCurrentFolder);
+                } else {
+                    mChannelList.clear();
+                }
+            } else {
+                mChannelList.replaceAll(mFavorites.list());
+                fixCurrentIndexIfNecessary();
+                int nextFocus = Math.min(position, mChannelList.size() - 1);
+                mChannelMenu.post(() -> {
+                    if (mChannelPanel.isShowing() && mPanelMode != 0 && nextFocus >= 0 && nextFocus < mChannelList.size())
+                        focusChannel(nextFocus);
+                });
+            }
+            return;
+        }
+        syncFavoritesProvider();
+        if (position >= 0 && position < mChannelList.size()) mChannelAdapter.notifyItemChanged(position);
     }
 
     private void setupProviderMenu() {
@@ -962,22 +1026,19 @@ public class TvActivity extends ComponentActivity {
         ++mChannelRequest;
         setPlaylistLoading(true);
         requestPlaylist(root, true, false, list -> {
+            mProviderList.clear();
+            if (!mFavorites.isEmpty()) mProviderList.add(createFavoritesProvider());
+            if (isPlaylistList(list)) mProviderList.addAll(list);
+            else mProviderList.add(root);
             String id = loadStatusString(PrefUtils.STATE_CHANNEL_SERVER, null);
             int index = 0;
-            for (int i = 0; i < list.size(); i++) {
-                if (Channel.equals(list.get(i).id, id)) {
+            for (int i = 0; i < mProviderList.size(); i++) {
+                if (Channel.equals(mProviderList.get(i).id, id)) {
                     index = i;
                     break;
                 }
             }
-            mProviderList.clear();
-            if (isPlaylistList(list)) {
-                mProviderList.addAll(list);
-                setChannelProvider(index, false);
-            } else {
-                mProviderList.add(root);
-                setChannelProvider(0, false);
-            }
+            setChannelProvider(index, false);
         });
     }
 
@@ -1370,7 +1431,12 @@ public class TvActivity extends ComponentActivity {
             super(itemView);
 
             itemView.setOnClickListener(this);
-            itemView.setOnLongClickListener(view -> true);
+            itemView.setOnLongClickListener(view -> {
+                int position = getBindingAdapterPosition();
+                if (position == RecyclerView.NO_POSITION || mLoadingPlaylist && mProviderChanged) return true;
+                toggleFavorite(position, mChannelList.get(position));
+                return true;
+            });
 
             iconView = itemView.findViewById(R.id.icon);
             titleView = itemView.findViewById(R.id.title);
@@ -1383,7 +1449,8 @@ public class TvActivity extends ComponentActivity {
                 iconView.setImageDrawable(current ? mPlayIcon : null);
 
                 numberView.setText(String.valueOf(channel.number));
-                titleView.setText(displayTitle(channel));
+                String title = displayTitle(channel);
+                titleView.setText(!isFavoritesProvider(mCurrentFolder) && mFavorites.contains(channel) ? title + " ★" : title);
             }
         }
 
