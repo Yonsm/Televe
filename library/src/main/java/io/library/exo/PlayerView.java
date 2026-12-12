@@ -39,6 +39,7 @@ import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.rtsp.RtspMediaSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
@@ -184,6 +185,10 @@ public class PlayerView extends FrameLayout {
     }
 
     public void setUri(Uri uri, int type) {
+        setUri(uri, type, null);
+    }
+
+    public void setUri(Uri uri, int type, Map<String, String> headers) {
         mShutterView.setVisibility(VISIBLE);
         if (mExoPlayer != null) {
             if (!uri.equals(mCurrentUri)) {
@@ -195,7 +200,7 @@ public class PlayerView extends FrameLayout {
             mCurrentUri = uri;
             try {
                 mCurrentMediaItem = buildMediaItem(uri, type);
-                mCurrentDataSourceFactory = buildSourceFactory(uri);
+                mCurrentDataSourceFactory = buildSourceFactory(uri, headers);
                 prepareMediaSource();
             } catch (RuntimeException error) {
                 mExoPlayer.stop();
@@ -492,13 +497,13 @@ public class PlayerView extends FrameLayout {
                 .build();
     }
 
-    private DataSource.Factory buildSourceFactory(Uri uri) {
+    private DataSource.Factory buildSourceFactory(Uri uri, Map<String, String> headers) {
         String scheme = uri.getScheme();
         if (isMulticastUri(uri))
             return new MulticastDataSource.Factory(getContext());
         if ("rtsp".equalsIgnoreCase(scheme) || "rtsps".equalsIgnoreCase(scheme)
                 || "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
-            return new ClientDataSource.DefaultFactory(null);
+            return new ClientDataSource.DefaultFactory(headers);
         return new DefaultDataSource.Factory(getContext(), new DefaultHttpDataSource.Factory()
                 .setUserAgent(Util.getUserAgent(getContext(), getContext().getPackageName()))
                 .setConnectTimeoutMs(TIMEOUT_CONNECT)

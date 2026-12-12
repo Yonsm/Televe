@@ -125,8 +125,9 @@ public class SimpleHttpClient extends SimpleBaseClient {
                 .append("Host: ").append(mHost)
                 .append(mPort == -1 ? "" : ":" + mPort).append(CRLF)
                 .append("Accept-Encoding: identity").append(CRLF)
-                .append("Connection: Keep-Alive").append(CRLF)
-                .append("User-Agent: ").append(USER_AGENT).append(CRLF);
+                .append("Connection: Keep-Alive").append(CRLF);
+        if (mRequest.find("User-Agent") == null)
+            builder.append("User-Agent: ").append(USER_AGENT).append(CRLF);
         send(builder.append(CRLF).toString());
     }
 }
