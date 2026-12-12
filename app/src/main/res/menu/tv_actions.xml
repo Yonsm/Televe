@@ -16,6 +16,10 @@
         android:title="@string/aspect_ratio" />
 
     <item
+        android:id="@+id/channel_stream"
+        android:title="@string/channel_stream" />
+
+    <item
         android:id="@+id/source"
         android:title="@string/source" />
 

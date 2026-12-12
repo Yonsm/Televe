@@ -110,6 +110,7 @@ public class TvActivity extends ComponentActivity {
     private int mPendingChannelFocus = -1;
     private boolean mRevealCurrentChannel;
     private int mPlaybackFailures;
+    private int mStreamSwitches;
     private ChannelInfoDialog mChannelInfoDialog;
     private AlertDialog mSourceEditor;
     private String mChannelNumber = "";
@@ -583,7 +584,7 @@ public class TvActivity extends ComponentActivity {
             index = mChannelList.setCurrentItem(mChannel, index);
             if (index == -1) {
                 for (int i = mChannelList.size() - 1; i >= 0; i--) {
-                    if (Channel.equals(mChannelList.get(i).url, mChannel.url)) {
+                    if (mChannelList.get(i).hasUrl(mChannel.url)) {
                         index = i;
                         mChannelList.setCurrentItem(index);
                         break;
@@ -728,7 +729,7 @@ public class TvActivity extends ComponentActivity {
         if (mChannelInfoDialog != null && !mChannelInfoDialog.isForChannel(channel))
             mChannelInfoDialog.dismiss();
         SharedPreferences pref = PrefUtils.getConfigPref(this);
-        mAspectRatio = pref.getFloat(PrefUtils.TV_ASPECT_RATIO + ":" + channel.url, 16 / 9f);
+        mAspectRatio = pref.getFloat(PrefUtils.TV_ASPECT_RATIO + ":" + channel.primaryUrl(), 16 / 9f);
         mPlayerView.setAspectRatio(mAspectRatio);
         if (!mResumed && mPlaybackUrl == null) return;
         Uri uri = Uri.parse(channel.url);
@@ -771,10 +772,15 @@ public class TvActivity extends ComponentActivity {
         playChannel(mChannel);
         showChannelBanner(channelLabel(String.valueOf(channel.number), displayTitle(channel)));
 
+        saveChannelState(mChannel);
+    }
+
+    private void saveChannelState(Channel channel) {
+        if (channel == null) return;
         SharedPreferences.Editor state = PrefUtils.getStatePref(this).edit()
-                .putString(PrefUtils.STATE_CHANNEL_URL, mChannel.url);
+                .putString(PrefUtils.STATE_CHANNEL_URL, channel.url);
         if (mCurrentFolder != null) state.putString(PrefUtils.STATE_CHANNEL_SERVER, mCurrentFolder.id)
-                .putString(PrefUtils.STATE_CHANNEL_URL + ":" + mCurrentFolder.url, mChannel.url);
+                .putString(PrefUtils.STATE_CHANNEL_URL + ":" + mCurrentFolder.url, channel.url);
         state.apply();
     }
 
@@ -807,7 +813,7 @@ public class TvActivity extends ComponentActivity {
                 target = i;
                 break;
             }
-            if (target < 0 && Channel.equals(item.url, mPreviousChannel.url)) target = i;
+            if (target < 0 && item.hasUrl(mPreviousChannel.url)) target = i;
         }
         if (target < 0) return false;
         playChannel(target);
@@ -931,7 +937,8 @@ public class TvActivity extends ComponentActivity {
                 if (mChannel == null || !mOpenedExternally && fixCurrentIndexIfNecessary() < 0) {
                     int restore = 0;
                     for (int i = 0; i < mChannelList.size(); i++) {
-                        if (Channel.equals(mChannelList.get(i).url, mRestoredChannelUrl)) {
+                        if (mChannelList.get(i).hasUrl(mRestoredChannelUrl)) {
+                            mChannelList.get(i).selectStreamByUrl(mRestoredChannelUrl);
                             restore = i;
                             break;
                         }
@@ -1155,12 +1162,16 @@ public class TvActivity extends ComponentActivity {
             getMenuInflater().inflate(R.menu.tv_actions, menu);
             menu.findItem(R.id.channel_info).setEnabled(mChannel != null);
             menu.findItem(R.id.aspect_ratio).setEnabled(mChannel != null);
+            if (mChannel == null || mChannel.streamCount() <= 1) menu.removeItem(R.id.channel_stream);
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) menu.removeItem(R.id.snapshot);
             else mSnapshotItem = menu.findItem(R.id.snapshot).setEnabled(canSnapshot());
             mSourceMenu = ToolMenu.create(this, menu, mProviderList, mCurrentFolder, item -> {
                 if (item.getItemId() == R.id.aspect_ratio) {
                     mChannelPanel.dismiss();
                     showAspectRatio();
+                } else if (item.getItemId() == R.id.channel_stream) {
+                    mChannelPanel.dismiss();
+                    showChannelStreams();
                 } else if (item.getItemId() == R.id.source) {
                     showSourceEditor();
                 } else if (item.getItemId() == R.id.about) {
@@ -1271,7 +1282,33 @@ public class TvActivity extends ComponentActivity {
                     mAspectRatio = ratios[index];
                     mPlayerView.setAspectRatio(mAspectRatio);
                     if (mChannel != null) PrefUtils.getConfigPref(this).edit()
-                            .putFloat(PrefUtils.TV_ASPECT_RATIO + ":" + mChannel.url, mAspectRatio).apply();
+                            .putFloat(PrefUtils.TV_ASPECT_RATIO + ":" + mChannel.primaryUrl(), mAspectRatio).apply();
+                    choice.dismiss();
+                })
+                .setOnKeyListener(PanelDialog::closeOnKey).create();
+        dialog.show();
+        PanelDialog.immersive(dialog.getWindow());
+    }
+
+    private void showChannelStreams() {
+        if (mChannel == null || mChannel.streamCount() <= 1) return;
+        int count = mChannel.streamCount();
+        String[] labels = new String[count];
+        for (int i = 0; i < count; i++) {
+            Uri uri = Uri.parse(mChannel.streams.get(i).url);
+            String host = uri.getHost();
+            labels[i] = Channel.isEmpty(host) ? getString(R.string.channel_stream_index, i + 1)
+                    : getString(R.string.channel_stream_index, i + 1) + " · " + host;
+        }
+        int checked = mChannel.currentStreamIndex();
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.channel_stream)
+                .setSingleChoiceItems(labels, checked, (choice, index) -> {
+                    if (mChannel != null && mChannel.selectStream(index)) {
+                        resetPlaybackFailures();
+                        saveChannelState(mChannel);
+                        playChannel(mChannel);
+                    }
                     choice.dismiss();
                 })
                 .setOnKeyListener(PanelDialog::closeOnKey).create();
@@ -1386,6 +1423,7 @@ public class TvActivity extends ComponentActivity {
 
     private void resetPlaybackFailures() {
         mPlaybackFailures = 0;
+        mStreamSwitches = 0;
         mPlayerView.removeCallbacks(mResetPlaybackFailuresAction);
     }
 
@@ -1432,8 +1470,17 @@ public class TvActivity extends ComponentActivity {
                     updatePlaybackPresentation();
                     return;
                 }
-                if (mPlaybackFailures < PLAYBACK_FAILURE_THRESHOLD && ++mPlaybackFailures == PLAYBACK_FAILURE_THRESHOLD)
+                if (mPlaybackFailures < PLAYBACK_FAILURE_THRESHOLD && ++mPlaybackFailures == PLAYBACK_FAILURE_THRESHOLD) {
+                    if (mChannel.streamCount() > 1 && mStreamSwitches < mChannel.streamCount() - 1 && mChannel.nextStream()) {
+                        mStreamSwitches++;
+                        mPlaybackFailures = 0;
+                        saveChannelState(mChannel);
+                        showToast(getString(R.string.channel_stream_switched, mChannel.currentStreamIndex() + 1, mChannel.streamCount()));
+                        playChannel(mChannel);
+                        return;
+                    }
                     showToast(getString(R.string.channel_playback_failed));
+                }
                 updatePlaybackPresentation();
                 mPlayerView.removeCallbacks(mReplayAction);
                 mPlayerView.postDelayed(mReplayAction, REPLAY_DELAY * mPlaybackFailures);

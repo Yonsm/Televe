@@ -31,6 +31,8 @@ public class ChannelInfoDialog extends PanelDialog {
     private final PlayerView mPlayer;
     private final String mName;
     private final String mUrl;
+    private final int mStreamIndex;
+    private final int mStreamCount;
     private final TextView mText;
     private final ScrollView mScroll;
 
@@ -39,6 +41,8 @@ public class ChannelInfoDialog extends PanelDialog {
         mPlayer = player;
         mName = channel.title;
         mUrl = channel.url;
+        mStreamIndex = channel.currentStreamIndex();
+        mStreamCount = channel.streamCount();
         int padding = Math.round(getContext().getResources().getDisplayMetrics().density * 24);
         LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
@@ -106,6 +110,7 @@ public class ChannelInfoDialog extends PanelDialog {
     private void refreshInfo() {
         PlayerView.PlaybackInfo info = mPlayer.getPlaybackInfo();
         SpannableStringBuilder text = new SpannableStringBuilder();
+        if (mStreamCount > 1) row(text, R.string.channel_line, (mStreamIndex + 1) + " / " + mStreamCount);
         row(text, R.string.channel_url, mUrl);
         if (info.error != null) row(text, R.string.channel_error, info.error.getErrorCodeName());
         String buffer = info.bufferedDurationMs >= 0

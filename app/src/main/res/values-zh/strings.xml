@@ -8,6 +8,7 @@
     <string name="channel_playback_failed">正在重试…</string>
     <string name="snapshot">视频截图</string>
     <string name="channel_info">频道信息</string>
+    <string name="channel_line">当前线路</string>
     <string name="channel_url">来源地址</string>
     <string name="channel_buffer">已缓冲</string>
     <string name="channel_error">最近错误</string>
@@ -41,6 +42,9 @@
     <string name="aspect_ratio_default">原始</string>
     <string name="aspect_ratio_fill">铺满</string>
     <string name="aspect_ratio_zoom">裁剪</string>
+    <string name="channel_stream">切换线路</string>
+    <string name="channel_stream_index">线路 %1$d</string>
+    <string name="channel_stream_switched">已切换至线路 %1$d/%2$d</string>
     <string name="press_again_exit">再按一次退出</string>
     <string name="source">播放来源</string>
     <string name="snapshot_saved">已保存截图：%1$s</string>
