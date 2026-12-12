@@ -21,6 +21,8 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.TrackGroup;
+import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.Util;
@@ -39,6 +41,8 @@ import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.rtsp.RtspMediaSource;
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -177,6 +181,44 @@ public class PlayerView extends FrameLayout {
         return info;
     }
 
+    public static class AudioTrack {
+        final TrackGroup group;
+        final int index;
+        public final Format format;
+        public final boolean selected;
+
+        AudioTrack(TrackGroup group, int index, Format format, boolean selected) {
+            this.group = group;
+            this.index = index;
+            this.format = format;
+            this.selected = selected;
+        }
+    }
+
+    public List<AudioTrack> getAudioTracks() {
+        List<AudioTrack> result = new ArrayList<>();
+        if (mExoPlayer == null) return result;
+        Tracks tracks = mExoPlayer.getCurrentTracks();
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_AUDIO) continue;
+            TrackGroup mediaGroup = group.getMediaTrackGroup();
+            for (int i = 0; i < group.length; i++) {
+                if (group.isTrackSupported(i)) {
+                    result.add(new AudioTrack(mediaGroup, i, group.getTrackFormat(i), group.isTrackSelected(i)));
+                }
+            }
+        }
+        return result;
+    }
+
+    public void selectAudioTrack(AudioTrack track) {
+        if (mExoPlayer == null || track == null) return;
+        mExoPlayer.setTrackSelectionParameters(mExoPlayer.getTrackSelectionParameters().buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .addOverride(new TrackSelectionOverride(track.group, track.index))
+                .build());
+    }
+
     public void setAspectRatio(float aspectRatio) {
         if (mAspectRatio != aspectRatio) {
             mAspectRatio = aspectRatio;
@@ -196,6 +238,8 @@ public class PlayerView extends FrameLayout {
                 mVideoHeight = 0;
                 mLastPlaybackError = null;
                 mRtspTsFallback = false;
+                mExoPlayer.setTrackSelectionParameters(mExoPlayer.getTrackSelectionParameters().buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO).build());
             }
             mCurrentUri = uri;
             try {
