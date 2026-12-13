@@ -132,10 +132,7 @@ public final class ToolMenu {
 
         void attach(RecyclerView list) {
             this.list = list;
-            int position = selectedPosition();
-            if (position < 0) return;
-            ((GridLayoutManager) list.getLayoutManager()).scrollToPositionWithOffset(position, 0);
-            focus(position);
+            focus(selectedPosition());
         }
 
         @Override public int getItemCount() { return rows.size(); }
