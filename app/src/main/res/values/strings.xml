@@ -49,6 +49,11 @@
     <string name="channel_stream_switched">Switched to line %1$d/%2$d</string>
     <string name="press_again_exit">Back again to exit</string>
     <string name="source">Source</string>
+    <string name="source_default">Default</string>
+    <string name="source_local">LAN</string>
+    <string name="source_push_hint">Scan or open on your phone to push URL</string>
+    <string name="source_push_submit">Apply</string>
+    <string name="source_push_sent">Sent to TV</string>
     <string name="favorites">Favorites</string>
     <string name="favorite_added">Added to favorites</string>
     <string name="favorite_removed">Removed from favorites</string>

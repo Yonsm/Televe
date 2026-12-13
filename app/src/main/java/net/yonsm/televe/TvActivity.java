@@ -13,20 +13,25 @@ import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.AsyncTask;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Rational;
+import android.util.TypedValue;
 import io.library.widget.PanelDialog;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import android.transition.ChangeBounds;
 import android.transition.TransitionManager;
+import android.text.Editable;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.util.Log;
 import android.view.Gravity;
@@ -39,13 +44,17 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewConfiguration;
 import android.view.ViewTreeObserver;
+import android.view.Window;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.text.InputType;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -64,13 +73,16 @@ import internal.dialog.AboutDialog;
 import internal.dialog.ChannelInfoDialog;
 import internal.menu.ToolMenu;
 import internal.utils.PrefUtils;
+import internal.utils.QrCode;
 import internal.utils.SnapshotStore;
+import internal.utils.SourcePushServer;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import io.library.exo.PlayerView;
 
 public class TvActivity extends ComponentActivity {
     private static final String TAG = "TvActivity";
+    private static final String SOURCE_LOCAL_URL = "http://192.168.1.1:84/lists.txt";
     private static final String FAVORITES_ID = "televe:favorites";
 
     private static final int REPLAY_DELAY = 1000;
@@ -115,6 +127,7 @@ public class TvActivity extends ComponentActivity {
     private int mStreamSwitches;
     private ChannelInfoDialog mChannelInfoDialog;
     private AlertDialog mSourceEditor;
+    private SourcePushServer mSourcePushServer;
     private String mChannelNumber = "";
     private int mNumberConfirmKey = KeyEvent.KEYCODE_UNKNOWN;
     private LayoutInflater mLayoutInflater;
@@ -293,6 +306,7 @@ public class TvActivity extends ComponentActivity {
     @Override
     protected void onDestroy() {
         cancelChannelFocus();
+        stopSourcePushServer();
         if (mSourceEditor != null) {
             mSourceRefreshing = false;
             mSourceRefreshUrl = null;
@@ -1053,10 +1067,11 @@ public class TvActivity extends ComponentActivity {
         if (mSourceEditor != null && mSourceEditor.isShowing()) return;
         mChannelPanel.dismiss();
         boolean cancelable = mIptvSource.hasLoadedSource();
-        final AlertDialog.Builder builder = Build.VERSION.SDK_INT <= Build.VERSION_CODES.N_MR1
+        boolean lightDialog = Build.VERSION.SDK_INT <= Build.VERSION_CODES.N_MR1;
+        final AlertDialog.Builder builder = lightDialog
                 ? new AlertDialog.Builder(this, R.style.Dialog_Light) : new AlertDialog.Builder(this);
         final EditText input = new EditText(builder.getContext());
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.N_MR1) {
+        if (lightDialog) {
             input.setTextColor(Color.DKGRAY);
             input.setHintTextColor(Color.GRAY);
         }
@@ -1066,45 +1081,187 @@ public class TvActivity extends ComponentActivity {
         input.setImeOptions(EditorInfo.IME_ACTION_DONE);
         input.setHint(PlaylistRepository.DEFAULT_URL);
         String currentUrl = mIptvSource.getRoot().url;
-        if (!Channel.equals(currentUrl, PlaylistRepository.DEFAULT_URL)) {
+        boolean hasContent = !Channel.isEmpty(currentUrl);
+        if (hasContent) {
             input.setText(currentUrl);
-            if (currentUrl != null) input.setSelection(currentUrl.length());
+            input.setSelection(currentUrl.length());
         }
 
-        int padding = (int) (mDensity * 24);
-        FrameLayout content = new FrameLayout(builder.getContext());
-        content.setPadding(padding, 0, padding, 0);
-        content.addView(input, new FrameLayout.LayoutParams(
+        TextView clearButton = new TextView(builder.getContext());
+        clearButton.setId(View.generateViewId());
+        clearButton.setText("×");
+        clearButton.setTextSize(16);
+        clearButton.setTextColor(input.getCurrentHintTextColor());
+        clearButton.setGravity(Gravity.CENTER);
+        clearButton.setFocusable(true);
+        clearButton.setContentDescription(getString(android.R.string.cancel));
+        clearButton.setVisibility(hasContent ? View.VISIBLE : View.GONE);
+        TypedValue selectable = new TypedValue();
+        if (builder.getContext().getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackground, selectable, true)) {
+            clearButton.setBackgroundResource(selectable.resourceId);
+        }
+        clearButton.setOnClickListener(view -> {
+            input.setText("");
+            input.requestFocus();
+            showSoftInput(input);
+        });
+
+        LinearLayout inputRow = new LinearLayout(builder.getContext());
+        inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        inputRow.addView(input, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        int clearSize = (int) (mDensity * 28);
+        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(clearSize, clearSize);
+        clearParams.setMarginStart((int) (mDensity * 4));
+        inputRow.addView(clearButton, clearParams);
+
+        int paddingH = (int) (mDensity * 20);
+        int paddingV = (int) (mDensity * 4);
+        LinearLayout content = new LinearLayout(builder.getContext());
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(paddingH, paddingV, paddingH, paddingV);
+        content.setFocusableInTouchMode(true);
+        content.setDescendantFocusability(ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+        content.setOnClickListener(view -> content.requestFocus());
+        content.addView(inputRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        stopSourcePushServer();
+        mSourcePushServer = new SourcePushServer(
+                getString(R.string.source), PlaylistRepository.DEFAULT_URL,
+                getString(R.string.source_push_submit), getString(R.string.source_push_sent),
+                currentUrl, pushedUrl -> runOnUiThread(() -> {
+                    if (isDestroyed() || mSourceEditor == null || !mSourceEditor.isShowing()) return;
+                    String normalized = normalizeSourceUrl(pushedUrl);
+                    input.setText(normalized);
+                    input.setSelection(normalized.length());
+                    updateSource(normalized);
+                }));
+        String pushUrl = mSourcePushServer.start();
+        if (pushUrl != null) {
+            int qrSize = (int) (mDensity * 88);
+            Bitmap qr = QrCode.toBitmap(pushUrl, qrSize);
+            if (qr != null) {
+                LinearLayout pushRow = new LinearLayout(builder.getContext());
+                pushRow.setOrientation(LinearLayout.HORIZONTAL);
+                pushRow.setGravity(Gravity.CENTER_VERTICAL);
+                int cardPad = (int) (mDensity * 8);
+                pushRow.setPadding(cardPad, cardPad, cardPad, cardPad);
+                GradientDrawable cardBg = new GradientDrawable();
+                cardBg.setCornerRadius(mDensity * 8);
+                cardBg.setColor(lightDialog ? 0x0D000000 : 0x14FFFFFF);
+                pushRow.setBackground(cardBg);
+
+                ImageView qrView = new ImageView(builder.getContext());
+                qrView.setFocusable(false);
+                qrView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                qrView.setImageBitmap(qr);
+                pushRow.addView(qrView, new LinearLayout.LayoutParams(qrSize, qrSize));
+
+                LinearLayout pushText = new LinearLayout(builder.getContext());
+                pushText.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams textColParams = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                textColParams.setMarginStart((int) (mDensity * 12));
+
+                TextView pushHint = new TextView(builder.getContext());
+                pushHint.setFocusable(false);
+                pushHint.setTextSize(13);
+                pushHint.setAlpha(0.85f);
+                pushHint.setText(R.string.source_push_hint);
+                pushText.addView(pushHint, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                TextView pushAddress = new TextView(builder.getContext());
+                pushAddress.setFocusable(false);
+                pushAddress.setTextSize(12);
+                pushAddress.setTypeface(Typeface.MONOSPACE);
+                pushAddress.setAlpha(0.65f);
+                pushAddress.setText(pushUrl);
+                LinearLayout.LayoutParams addrParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                addrParams.topMargin = (int) (mDensity * 4);
+                pushText.addView(pushAddress, addrParams);
+
+                pushRow.addView(pushText, textColParams);
+                LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rowParams.topMargin = (int) (mDensity * 8);
+                content.addView(pushRow, rowParams);
+            }
+        }
+
+        ScrollView scroll = new ScrollView(builder.getContext());
+        scroll.setFocusable(false);
+        scroll.addView(content, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         AlertDialog dialog = mSourceEditor = builder
                 .setTitle(R.string.source)
-                .setView(content)
+                .setView(scroll)
+                .setNeutralButton(R.string.source_default, null)
                 .setNegativeButton(cancelable ? getString(android.R.string.cancel) : null, null)
                 .setPositiveButton(android.R.string.ok, null)
                 .create();
+        Window dialogWindow = dialog.getWindow();
+        if (dialogWindow != null) {
+            dialogWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    | (hasContent ? WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+                    : WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE));
+        }
+        input.setOnFocusChangeListener((view, hasFocus) -> {
+            if (!hasFocus) hideSoftInput(view);
+        });
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                clearButton.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
+                TextView neutral = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+                if (neutral != null) {
+                    neutral.setText(isLocalSource(s) ? R.string.source_default : R.string.source_local);
+                }
+                setSourceSubmitting(mSourceRefreshing && Channel.equals(normalizeSourceUrl(s.toString()), mSourceRefreshUrl));
+            }
+        });
         dialog.setOnShowListener(ignored -> {
             updatePip(false);
             long openedAt = SystemClock.uptimeMillis();
             View confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             View cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+            TextView neutral = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+            neutral.setText(isLocalSource(input.getText()) ? R.string.source_default : R.string.source_local);
+            input.setNextFocusUpId(input.getId());
             input.setNextFocusDownId(confirm.getId());
+            input.setNextFocusRightId(clearButton.getId());
             input.setNextFocusForwardId(confirm.getId());
-            confirm.setNextFocusForwardId(cancelable ? cancel.getId() : input.getId());
-            if (cancelable) cancel.setNextFocusForwardId(input.getId());
+            clearButton.setNextFocusLeftId(input.getId());
+            clearButton.setNextFocusUpId(clearButton.getId());
+            clearButton.setNextFocusDownId(confirm.getId());
+            clearButton.setNextFocusForwardId(confirm.getId());
+            confirm.setNextFocusForwardId(cancelable ? cancel.getId() : neutral.getId());
+            if (cancelable) cancel.setNextFocusForwardId(neutral.getId());
+            neutral.setNextFocusForwardId(input.getId());
             confirm.setNextFocusUpId(input.getId());
             if (cancelable) cancel.setNextFocusUpId(input.getId());
+            neutral.setNextFocusUpId(input.getId());
             // Leave touch mode explicitly when TV remotes navigate out of the editor.
             input.setOnKeyListener((view, keyCode, event) -> {
                 if (keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return false;
                 if (event.getAction() == KeyEvent.ACTION_DOWN) confirm.requestFocusFromTouch();
                 return true;
             });
+            neutral.setOnClickListener(view -> {
+                String preset = isLocalSource(input.getText()) ? PlaylistRepository.DEFAULT_URL : SOURCE_LOCAL_URL;
+                hideSoftInput(input);
+                input.setText(preset);
+                input.setSelection(preset.length());
+                if (!confirm.requestFocus()) content.requestFocus();
+            });
             confirm.setOnClickListener(view -> {
-                String url = input.getText().toString().trim();
-                if (url.isEmpty()) url = PlaylistRepository.DEFAULT_URL;
-                else if (!url.contains("://")) url = "http://" + url;
-                updateSource(url);
+                hideSoftInput(input);
+                updateSource(normalizeSourceUrl(input.getText().toString()));
             });
             input.setOnEditorActionListener((view, actionId, event) -> {
                 if (event != null && event.getDownTime() < openedAt) return true;
@@ -1116,10 +1273,14 @@ public class TvActivity extends ComponentActivity {
                     confirm.performClick();
                 return true;
             });
-            input.requestFocus();
+            if (!hasContent) input.requestFocus();
+            else if (!confirm.requestFocus()) content.requestFocus();
         });
         dialog.setCancelable(cancelable);
         dialog.setOnDismissListener(ignored -> {
+            if (mSourceEditor == dialog) mSourceEditor = null;
+            hideSoftInput(input);
+            stopSourcePushServer();
             updatePip(false);
             if (!mSourceRefreshing) return;
             mSourceRefreshing = false;
@@ -1132,6 +1293,42 @@ public class TvActivity extends ComponentActivity {
         });
         if (cancelable) dialog.setOnKeyListener(PanelDialog::closeOnKey);
         dialog.show();
+    }
+
+    private static boolean isLocalSource(CharSequence text) {
+        return SOURCE_LOCAL_URL.equals(text == null ? "" : text.toString().trim());
+    }
+
+    private static String normalizeSourceUrl(String raw) {
+        String url = raw == null ? "" : raw.trim();
+        if (url.isEmpty()) return PlaylistRepository.DEFAULT_URL;
+        return url.contains("://") ? url : "http://" + url;
+    }
+
+    private void setSourceSubmitting(boolean submitting) {
+        if (mSourceEditor == null || !mSourceEditor.isShowing()) return;
+        View confirm = mSourceEditor.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (confirm != null) {
+            confirm.setEnabled(!submitting);
+            confirm.setAlpha(submitting ? 0.5f : 1f);
+        }
+    }
+
+    private void showSoftInput(View view) {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
+    }
+
+    private void hideSoftInput(View view) {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
+    }
+
+    private void stopSourcePushServer() {
+        if (mSourcePushServer != null) {
+            mSourcePushServer.stop();
+            mSourcePushServer = null;
+        }
     }
 
     private void showChannelInfo() {
@@ -1163,6 +1360,7 @@ public class TvActivity extends ComponentActivity {
             } else return;
         }
         mSourceRefreshUrl = url;
+        setSourceSubmitting(true);
         boolean changed = !Channel.equals(url, mIptvSource.getRoot().url);
         ++mChannelRequest;
         setPlaylistLoading(true);
@@ -1710,6 +1908,7 @@ public class TvActivity extends ComponentActivity {
                     if (sourceRefresh) {
                         mSourceRefreshing = false;
                         mSourceRefreshUrl = null;
+                        setSourceSubmitting(false);
                     }
                     if (!providers && mProviderChanged) {
                         mChannelList.clear();

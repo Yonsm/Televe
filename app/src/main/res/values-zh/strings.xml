@@ -49,6 +49,11 @@
     <string name="channel_stream_switched">已切换至线路 %1$d/%2$d</string>
     <string name="press_again_exit">再按一次退出</string>
     <string name="source">播放来源</string>
+    <string name="source_default">默认</string>
+    <string name="source_local">局域网</string>
+    <string name="source_push_hint">手机扫码或访问以下地址推送</string>
+    <string name="source_push_submit">应用</string>
+    <string name="source_push_sent">已发送到电视</string>
     <string name="favorites">收藏频道</string>
     <string name="favorite_added">已收藏</string>
     <string name="favorite_removed">已取消收藏</string>
