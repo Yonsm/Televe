@@ -145,11 +145,12 @@ public class PlaylistParser implements HttpClient.Parser<List<Channel>> {
         return channels;
     }
 
-    /** A .lst document, or a lists.txt named one, is a source directory. */
+    /** A .lst document, or a lists.txt / lists.m3u8 named one, is a source directory. */
     static void classifySources(String url, List<Channel> channels, boolean providers) {
         if (!providers) return;
         String document = url.split("[?#]", 2)[0].toLowerCase(java.util.Locale.US);
-        if (!document.endsWith(".lst") && !document.endsWith("/lists.txt")) return;
+        if (!document.endsWith(".lst") && !document.endsWith("/lists.txt")
+                && !document.endsWith("/lists.m3u8")) return;
         for (Channel channel : channels) channel.playlistSource = true;
     }
 
