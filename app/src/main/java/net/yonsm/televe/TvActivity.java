@@ -247,20 +247,34 @@ public class TvActivity extends ComponentActivity {
             if (right - left != oldRight - oldLeft) updatePanelWidth(right - left);
         });
 
-        Intent intent = getIntent();
-        Channel channel = intent.getParcelableExtra(Channel.EXTRA_CHANNEL);
-        if (channel == null) {
-            Uri uri = intent.getData();
-            if (uri != null) {
-                channel = Channel.fromUrl(uri.toString());
-                String title = intent.getStringExtra(Intent.EXTRA_TITLE);
-                if (!Channel.isEmpty(title)) channel.title = title;
-            }
-        }
+        Channel channel = parseExternalChannel(getIntent());
         mOpenedExternally = channel != null;
         if (channel == null) mRestoredChannelUrl = loadStatusString(PrefUtils.STATE_CHANNEL_URL, null);
         mChannel = channel;
         setupProviderMenu();
+    }
+
+    private static Channel parseExternalChannel(Intent intent) {
+        if (intent == null) return null;
+        Channel channel = intent.getParcelableExtra(Channel.EXTRA_CHANNEL);
+        if (channel != null) return channel;
+        Uri uri = intent.getData();
+        if (uri == null) return null;
+        channel = Channel.fromUrl(uri.toString());
+        String title = intent.getStringExtra(Intent.EXTRA_TITLE);
+        if (!Channel.isEmpty(title)) channel.title = title;
+        return channel;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        Channel channel = parseExternalChannel(intent);
+        if (channel == null) return;
+        mOpenedExternally = true;
+        mChannel = channel;
+        if (mResumed) playChannel(channel);
     }
 
     private void updatePanelWidth(int availableWidth) {
